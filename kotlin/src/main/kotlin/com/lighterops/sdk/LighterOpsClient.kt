@@ -1,0 +1,84 @@
+// Lighter Ops client for Android (Kotlin). Uses only java.net + org.json (built into Android).
+// Call these functions from a background coroutine, e.g. withContext(Dispatchers.IO) { ... }.
+//
+//   val chat = LighterOpsClient("https://acme.lighterops.com", "pk_...")
+//   chat.start(customerId = user.id, customerEmail = user.email)
+//   val replies = chat.sendAndWait("Where is my order?")  // waits for the AI reply
+//   val newOnes = chat.fetchNew()   // call every few seconds for later replies (human teammates)
+//
+// Persist conversationId + token + lastId to resume after app restart.
+package com.lighterops.sdk
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class ChatMessage(val id: Int, val role: String, val author: String?, val text: String, val createdAt: String)
+
+class LighterOpsClient(
+    private val baseUrl: String,
+    private val agentKey: String,
+    var conversationId: String? = null,
+    var token: String? = null,
+    var lastId: Int = 0,
+) {
+    private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
+        val conn = URL("$baseUrl/api/v1/public$path").openConnection() as HttpURLConnection
+        conn.requestMethod = method
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("X-Agent-Key", agentKey)
+        token?.let { conn.setRequestProperty("X-Conversation-Token", it) }
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 120_000 // AI replies can take a while
+        if (body != null) {
+            conn.doOutput = true
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        }
+        val code = conn.responseCode
+        val text = (if (code < 400) conn.inputStream else conn.errorStream).bufferedReader().use { it.readText() }
+        if (code >= 400) throw RuntimeException("Lighter Ops $code: $text")
+        return JSONObject(text)
+    }
+
+    private fun parse(arr: JSONArray): List<ChatMessage> = (0 until arr.length()).map { i ->
+        val o = arr.getJSONObject(i)
+        ChatMessage(o.getInt("id"), o.getString("role"), o.optString("author").ifEmpty { null },
+            o.getString("text"), o.getString("created_at"))
+    }.also { msgs -> msgs.maxOfOrNull { it.id }?.let { lastId = maxOf(lastId, it) } }
+
+    fun start(customerId: String? = null, customerEmail: String? = null): List<ChatMessage> {
+        val body = JSONObject().put("channel", "mobile")
+        customerId?.let { body.put("customer_id", it) }
+        customerEmail?.let { body.put("customer_email", it) }
+        val r = request("POST", "/conversations", body)
+        conversationId = r.getString("conversation_id")
+        token = r.getString("token")
+        lastId = 0
+        return parse(r.getJSONArray("messages"))
+    }
+
+    fun send(text: String): List<ChatMessage> {
+        if (conversationId == null) start()
+        val r = request("POST", "/conversations/$conversationId/messages", JSONObject().put("text", text))
+        return parse(r.getJSONArray("messages"))
+    }
+
+    /** Sends a message and polls until a reply from the AI or a teammate arrives (or timeout). */
+    fun sendAndWait(text: String, timeoutMs: Long = 90_000, intervalMs: Long = 1_500): List<ChatMessage> {
+        val all = send(text).toMutableList()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(intervalMs)
+            val fresh = fetchNew()
+            all += fresh
+            if (fresh.any { it.role != "customer" }) break
+        }
+        return all
+    }
+
+    fun fetchNew(): List<ChatMessage> {
+        val id = conversationId ?: return emptyList()
+        return parse(request("GET", "/conversations/$id/messages?after=$lastId").getJSONArray("messages"))
+    }
+}

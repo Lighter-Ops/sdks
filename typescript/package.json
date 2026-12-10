@@ -1,0 +1,15 @@
+{
+  "name": "@lighter-ops/chat",
+  "version": "0.1.0",
+  "description": "Lighter Ops chat client for React Native, Expo, web and Node: talk to a Lighter Ops AI support agent.",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/Lighter-Ops/sdks.git", "directory": "typescript" },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist", "README.md"],
+  "scripts": { "build": "tsc -p .", "prepublishOnly": "npm run build" },
+  "devDependencies": { "typescript": "^5.6.0" },
+  "engines": { "node": ">=18" }
+}
