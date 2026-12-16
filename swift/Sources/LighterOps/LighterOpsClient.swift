@@ -28,6 +28,10 @@ public final class LighterOpsClient {
     public var session: ChatSession?
     /// True when the conversation's customer came from a valid userToken.
     public private(set) var verified = false
+    /// The conversation's language when the agent serves several (pass `language:` to start()).
+    public private(set) var language: String?
+    /// The AI notice in the conversation's language: show it above the chat.
+    public private(set) var aiNotice = ""
 
     public init(baseURL: URL, agentKey: String, session: ChatSession? = nil) {
         self.baseURL = baseURL
@@ -36,7 +40,8 @@ public final class LighterOpsClient {
     }
 
     private struct StartResponse: Decodable {
-        let conversation_id: String; let token: String; let identity_verified: Bool?; let messages: [ChatMessage]
+        let conversation_id: String; let token: String; let identity_verified: Bool?; let language: String?
+        let ai_notice: String?; let messages: [ChatMessage]
     }
     private struct IdentityResponse: Decodable { let identity_verified: Bool }
     private struct MessagesResponse: Decodable { let messages: [ChatMessage] }
@@ -66,14 +71,18 @@ public final class LighterOpsClient {
     /// Starts a conversation. `userToken`: a short-lived JWT your backend signs for the logged-in user (verified
     /// identity, see the docs); an invalid token is ignored. customerId/customerEmail alone are unverified.
     @discardableResult
-    public func start(userToken: String? = nil, customerId: String? = nil, customerEmail: String? = nil) async throws -> [ChatMessage] {
+    public func start(userToken: String? = nil, customerId: String? = nil, customerEmail: String? = nil,
+                      language: String? = nil) async throws -> [ChatMessage] {
         var body: [String: Any] = ["channel": "mobile"]
+        if let l = language { body["language"] = l }
         if let t = userToken { body["user_token"] = t }
         if let c = customerId { body["customer_id"] = c }
         if let e = customerEmail { body["customer_email"] = e }
         let r: StartResponse = try await request("POST", "/conversations", body: body)
         session = ChatSession(conversationId: r.conversation_id, token: r.token, lastId: 0)
         verified = r.identity_verified ?? false
+        self.language = r.language
+        aiNotice = r.ai_notice ?? ""
         return track(r.messages)
     }
 
@@ -90,6 +99,7 @@ public final class LighterOpsClient {
     public func reset() {
         session = nil
         verified = false
+        language = nil
     }
 
     public func send(_ text: String) async throws -> [ChatMessage] {

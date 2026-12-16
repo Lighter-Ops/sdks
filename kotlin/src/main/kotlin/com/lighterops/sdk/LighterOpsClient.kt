@@ -51,10 +51,20 @@ class LighterOpsClient(
     var verified: Boolean = false
         private set
 
+    /** The conversation's language when the agent serves several (pass language to start(), e.g. the phone's). */
+    var language: String? = null
+        private set
+
+    /** The AI notice in the conversation's language: show it above the chat. */
+    var aiNotice: String = ""
+        private set
+
     /** Starts a conversation. userToken: a short-lived JWT your backend signs for the logged-in user (verified
      *  identity, see the docs); an invalid token is ignored. customerId/customerEmail alone are unverified. */
-    fun start(userToken: String? = null, customerId: String? = null, customerEmail: String? = null): List<ChatMessage> {
+    fun start(userToken: String? = null, customerId: String? = null, customerEmail: String? = null,
+              language: String? = null): List<ChatMessage> {
         val body = JSONObject().put("channel", "mobile")
+        language?.let { body.put("language", it) }
         userToken?.let { body.put("user_token", it) }
         customerId?.let { body.put("customer_id", it) }
         customerEmail?.let { body.put("customer_email", it) }
@@ -63,6 +73,8 @@ class LighterOpsClient(
         token = r.getString("token")
         lastId = 0
         verified = r.optBoolean("identity_verified", false)
+        language = r.optString("language").ifEmpty { null }
+        aiNotice = r.optString("ai_notice")
         return parse(r.getJSONArray("messages"))
     }
 
@@ -80,6 +92,7 @@ class LighterOpsClient(
         token = null
         lastId = 0
         verified = false
+        language = null
     }
 
     fun send(text: String): List<ChatMessage> {

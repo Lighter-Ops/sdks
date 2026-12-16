@@ -53,19 +53,27 @@ export class LighterOpsClient {
 
   /** Starts a conversation. `userToken`: a short-lived JWT your backend signs for the logged-in user (verified
    * identity, see the docs). An invalid token is ignored. customerId/customerEmail alone are unverified. */
-  async start(p: { userToken?: string; customerId?: string; customerEmail?: string; metadata?: Record<string, unknown> } = {}) {
-    const r = await this.req<{ conversation_id: string; token: string; identity_verified: boolean; messages: ChatMessage[] }>(
+  async start(p: { userToken?: string; customerId?: string; customerEmail?: string; language?: string;
+                  metadata?: Record<string, unknown> } = {}) {
+    const r = await this.req<{ conversation_id: string; token: string; identity_verified: boolean; language: string | null;
+                              ai_notice: string; messages: ChatMessage[] }>(
       "POST", "/conversations",
       { channel: "mobile", user_token: p.userToken, customer_id: p.customerId, customer_email: p.customerEmail,
-        metadata: p.metadata ?? {} },
+        language: p.language, metadata: p.metadata ?? {} },
     );
     this.session = { conversationId: r.conversation_id, token: r.token, lastId: 0 };
     this.verified = r.identity_verified;
+    this.language = r.language;
+    this.aiNotice = r.ai_notice;
     return this.track(r.messages);
   }
 
   /** True when the conversation's customer came from a valid userToken. */
   verified = false;
+  /** The conversation's language when the agent serves several (pass `language` to start(), e.g. the phone's language). */
+  language: string | null = null;
+  /** The AI notice in the conversation's language: show it above the chat. */
+  aiNotice = "";
 
   /** Verifies the open conversation (e.g. the user logged in mid-chat). Throws on an invalid token (422) or if
    * the conversation belongs to another user (409): then call reset() and start() again. */
@@ -80,6 +88,7 @@ export class LighterOpsClient {
     this.stop();
     this.session = null;
     this.verified = false;
+    this.language = null;
   }
 
   /** Sends a customer message (optionally with uploaded files). The reply arrives later (fetchNew/onMessages). */
