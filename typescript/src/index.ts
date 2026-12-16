@@ -3,7 +3,7 @@
  *
  *   // baseUrl = the client's environment URL, e.g. https://acme.lighterops.com
  *   const chat = new LighterOpsClient({ baseUrl: "https://acme.lighterops.com", agentKey: "pk_..." });
- *   await chat.start({ customerId: user.id, customerEmail: user.email });
+ *   await chat.start({ userToken });   // verified identity: a short-lived JWT signed by your backend
  *   const replies = await chat.sendAndWait("Where is my order?");  // waits for the AI reply
  *   chat.onMessages(msgs => render(msgs));   // polls for later replies (e.g. human teammates)
  *
@@ -51,13 +51,35 @@ export class LighterOpsClient {
     return msgs;
   }
 
-  async start(p: { customerId?: string; customerEmail?: string; metadata?: Record<string, unknown> } = {}) {
-    const r = await this.req<{ conversation_id: string; token: string; messages: ChatMessage[] }>(
+  /** Starts a conversation. `userToken`: a short-lived JWT your backend signs for the logged-in user (verified
+   * identity, see the docs). An invalid token is ignored. customerId/customerEmail alone are unverified. */
+  async start(p: { userToken?: string; customerId?: string; customerEmail?: string; metadata?: Record<string, unknown> } = {}) {
+    const r = await this.req<{ conversation_id: string; token: string; identity_verified: boolean; messages: ChatMessage[] }>(
       "POST", "/conversations",
-      { channel: "mobile", customer_id: p.customerId, customer_email: p.customerEmail, metadata: p.metadata ?? {} },
+      { channel: "mobile", user_token: p.userToken, customer_id: p.customerId, customer_email: p.customerEmail,
+        metadata: p.metadata ?? {} },
     );
     this.session = { conversationId: r.conversation_id, token: r.token, lastId: 0 };
+    this.verified = r.identity_verified;
     return this.track(r.messages);
+  }
+
+  /** True when the conversation's customer came from a valid userToken. */
+  verified = false;
+
+  /** Verifies the open conversation (e.g. the user logged in mid-chat). Throws on an invalid token (422) or if
+   * the conversation belongs to another user (409): then call reset() and start() again. */
+  async identify(userToken: string): Promise<void> {
+    if (!this.session) throw new Error("Lighter Ops: start a conversation first, or pass userToken to start()");
+    await this.req("POST", `/conversations/${this.session.conversationId}/identity`, { user_token: userToken });
+    this.verified = true;
+  }
+
+  /** Forgets the conversation (call it when the user logs out). */
+  reset(): void {
+    this.stop();
+    this.session = null;
+    this.verified = false;
   }
 
   /** Sends a customer message (optionally with uploaded files). The reply arrives later (fetchNew/onMessages). */

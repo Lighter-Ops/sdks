@@ -2,7 +2,7 @@
 // Call these functions from a background coroutine, e.g. withContext(Dispatchers.IO) { ... }.
 //
 //   val chat = LighterOpsClient("https://acme.lighterops.com", "pk_...")
-//   chat.start(customerId = user.id, customerEmail = user.email)
+//   chat.start(userToken = token)   // verified identity: a short-lived JWT signed by your backend
 //   val replies = chat.sendAndWait("Where is my order?")  // waits for the AI reply
 //   val newOnes = chat.fetchNew()   // call every few seconds for later replies (human teammates)
 //
@@ -47,15 +47,39 @@ class LighterOpsClient(
             o.getString("text"), o.getString("created_at"))
     }.also { msgs -> msgs.maxOfOrNull { it.id }?.let { lastId = maxOf(lastId, it) } }
 
-    fun start(customerId: String? = null, customerEmail: String? = null): List<ChatMessage> {
+    /** True when the conversation's customer came from a valid userToken. */
+    var verified: Boolean = false
+        private set
+
+    /** Starts a conversation. userToken: a short-lived JWT your backend signs for the logged-in user (verified
+     *  identity, see the docs); an invalid token is ignored. customerId/customerEmail alone are unverified. */
+    fun start(userToken: String? = null, customerId: String? = null, customerEmail: String? = null): List<ChatMessage> {
         val body = JSONObject().put("channel", "mobile")
+        userToken?.let { body.put("user_token", it) }
         customerId?.let { body.put("customer_id", it) }
         customerEmail?.let { body.put("customer_email", it) }
         val r = request("POST", "/conversations", body)
         conversationId = r.getString("conversation_id")
         token = r.getString("token")
         lastId = 0
+        verified = r.optBoolean("identity_verified", false)
         return parse(r.getJSONArray("messages"))
+    }
+
+    /** Verifies the open conversation (e.g. the user logged in mid-chat). Throws if the token is invalid (422) or
+     *  the conversation belongs to another user (409): then call reset() and start() again. */
+    fun identify(userToken: String) {
+        val id = conversationId ?: throw IllegalStateException("Start a conversation first, or pass userToken to start()")
+        verified = request("POST", "/conversations/$id/identity", JSONObject().put("user_token", userToken))
+            .optBoolean("identity_verified", false)
+    }
+
+    /** Forgets the conversation (call it when the user logs out). */
+    fun reset() {
+        conversationId = null
+        token = null
+        lastId = 0
+        verified = false
     }
 
     fun send(text: String): List<ChatMessage> {

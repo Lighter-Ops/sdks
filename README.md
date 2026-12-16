@@ -24,26 +24,34 @@ does the same with no code.
 import { LighterOpsClient } from "@lighter-ops/chat";
 
 const chat = new LighterOpsClient({ baseUrl: "https://acme.lighterops.com", agentKey: "pk_..." });
-await chat.start({ customerId: user.id, customerEmail: user.email });
+await chat.start({ userToken });   // or {} for an anonymous chat
 const replies = await chat.sendAndWait("Where is my order?");  // waits for the AI reply
 chat.onMessages((msgs) => render(msgs));                        // later replies, e.g. from human teammates
 ```
 
 ```swift
 let chat = LighterOpsClient(baseURL: URL(string: "https://acme.lighterops.com")!, agentKey: "pk_...")
-try await chat.start(customerId: user.id, customerEmail: user.email)
+try await chat.start(userToken: token)   // or start() for an anonymous chat
 let replies = try await chat.sendAndWait("Where is my order?")
 ```
 
 ```kotlin
 // From a background coroutine: withContext(Dispatchers.IO) { ... }
 val chat = LighterOpsClient("https://acme.lighterops.com", "pk_...")
-chat.start(customerId = user.id, customerEmail = user.email)
+chat.start(userToken = token)   // or start() for an anonymous chat
 val replies = chat.sendAndWait("Where is my order?")
 ```
 
 Save the session (conversation id + token) to resume the conversation after an app restart: see each
 client's header comment.
+
+## Verified identity
+
+`userToken` is a short-lived JWT your backend signs for the logged-in user, so the AI agent knows who they are and
+nobody can fake it. Set up the key under *Developers → Verified identity* in Lighter Ops; see the
+[Verified identity guide](https://github.com/Lighter-Ops/docs/blob/main/guides/verified-identity.md). An invalid
+token is ignored (the chat stays anonymous); `verified` tells you whether it was accepted. If the user logs in during
+a chat, call `identify(userToken)`. When they log out, call `reset()`.
 
 ## Server-side API
 

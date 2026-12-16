@@ -1,7 +1,7 @@
 // Lighter Ops client for iOS (Swift 5.7+, async/await). Drop this file into your app.
 //
 //   let chat = LighterOpsClient(baseURL: URL(string: "https://acme.lighterops.com")!, agentKey: "pk_...")
-//   try await chat.start(customerId: user.id, customerEmail: user.email)
+//   try await chat.start(userToken: token)   // verified identity: a short-lived JWT signed by your backend
 //   let replies = try await chat.sendAndWait("Where is my order?")  // waits for the AI reply
 //   let newOnes = try await chat.fetchNew()   // call on a timer for later replies (human teammates)
 //
@@ -26,6 +26,8 @@ public final class LighterOpsClient {
     private let baseURL: URL
     private let agentKey: String
     public var session: ChatSession?
+    /// True when the conversation's customer came from a valid userToken.
+    public private(set) var verified = false
 
     public init(baseURL: URL, agentKey: String, session: ChatSession? = nil) {
         self.baseURL = baseURL
@@ -33,7 +35,10 @@ public final class LighterOpsClient {
         self.session = session
     }
 
-    private struct StartResponse: Decodable { let conversation_id: String; let token: String; let messages: [ChatMessage] }
+    private struct StartResponse: Decodable {
+        let conversation_id: String; let token: String; let identity_verified: Bool?; let messages: [ChatMessage]
+    }
+    private struct IdentityResponse: Decodable { let identity_verified: Bool }
     private struct MessagesResponse: Decodable { let messages: [ChatMessage] }
 
     private func request<T: Decodable>(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> T {
@@ -58,14 +63,33 @@ public final class LighterOpsClient {
         return msgs
     }
 
+    /// Starts a conversation. `userToken`: a short-lived JWT your backend signs for the logged-in user (verified
+    /// identity, see the docs); an invalid token is ignored. customerId/customerEmail alone are unverified.
     @discardableResult
-    public func start(customerId: String? = nil, customerEmail: String? = nil) async throws -> [ChatMessage] {
+    public func start(userToken: String? = nil, customerId: String? = nil, customerEmail: String? = nil) async throws -> [ChatMessage] {
         var body: [String: Any] = ["channel": "mobile"]
+        if let t = userToken { body["user_token"] = t }
         if let c = customerId { body["customer_id"] = c }
         if let e = customerEmail { body["customer_email"] = e }
         let r: StartResponse = try await request("POST", "/conversations", body: body)
         session = ChatSession(conversationId: r.conversation_id, token: r.token, lastId: 0)
+        verified = r.identity_verified ?? false
         return track(r.messages)
+    }
+
+    /// Verifies the open conversation (e.g. the user logged in mid-chat). Throws if the token is invalid or the
+    /// conversation belongs to another user: then call reset() and start() again.
+    public func identify(userToken: String) async throws {
+        guard let s = session else { throw URLError(.cancelled) }
+        let r: IdentityResponse = try await request("POST", "/conversations/\(s.conversationId)/identity",
+                                                    body: ["user_token": userToken])
+        verified = r.identity_verified
+    }
+
+    /// Forgets the conversation (call it when the user logs out).
+    public func reset() {
+        session = nil
+        verified = false
     }
 
     public func send(_ text: String) async throws -> [ChatMessage] {
